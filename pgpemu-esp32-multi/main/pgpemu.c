@@ -238,11 +238,10 @@ static uint8_t raw_scan_rsp_data[] = {
 };
 
 
-/* Fast advertising (20-40 ms) only while nobody is connected. With phones
- * connected, 100-200 ms leaves radio time for their connection events. */
-static esp_ble_adv_params_t adv_params = {
-    .adv_int_min         = 0x20,
-    .adv_int_max         = 0x40,
+/* Keep discovery available while reducing radio use with zero clients. */
+static esp_ble_adv_params_t adv_params_idle = {
+    .adv_int_min         = 0x320,  /* 500 ms */
+    .adv_int_max         = 0x3e8,  /* 625 ms */
     .adv_type            = ADV_TYPE_IND,
     .own_addr_type       = BLE_ADDR_TYPE_PUBLIC,
     .channel_map         = ADV_CHNL_ALL,
@@ -256,7 +255,7 @@ static esp_ble_adv_params_t adv_params_connected = {
     .channel_map         = ADV_CHNL_ALL,
     .adv_filter_policy   = ADV_FILTER_ALLOW_SCAN_ANY_CON_ANY,
 };
-static bool advertising_fast;
+static bool advertising_idle;
 
 struct gatts_profile_inst {
     esp_gatts_cb_t gatts_cb;
@@ -589,16 +588,26 @@ static void start_advertising_if_available(const char *reason)
         active_client_count() >= MAX_PGP_CLIENTS) {
         return;
     }
-    bool fast = active_client_count() == 0;
-    esp_err_t err = esp_ble_gap_start_advertising(fast ? &adv_params : &adv_params_connected);
-    pgp_diag_log("ADV_REQUEST clients=%d fast=%d result=%s", active_client_count(), fast,
+    bool idle = active_client_count() == 0;
+    esp_err_t err = esp_ble_gap_start_advertising(idle ? &adv_params_idle : &adv_params_connected);
+    pgp_diag_log("ADV_REQUEST clients=%d idle=%d result=%s", active_client_count(), idle,
                  esp_err_to_name(err));
     if (err == ESP_OK) {
-        advertising_fast = fast;
+        advertising_idle = idle;
         advertising_start_pending = true;
         ESP_LOGI(GATTS_TABLE_TAG, "Advertising restarted %s", reason);
     } else {
         ESP_LOGW(GATTS_TABLE_TAG, "Advertising start request failed: %s", esp_err_to_name(err));
+    }
+}
+
+static void switch_to_idle_advertising(void)
+{
+    if (active_client_count() == 0 && advertising && !advertising_idle &&
+        !advertising_start_pending) {
+        /* The stop callback will start advertising with the idle parameters. */
+        esp_err_t err = esp_ble_gap_stop_advertising();
+        pgp_diag_log("ADV_IDLE_SWITCH result=%s", esp_err_to_name(err));
     }
 }
 
@@ -663,6 +672,7 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
                 advertising_failures = 0;
                 advertising = true;
                 ESP_LOGI(GATTS_TABLE_TAG, "advertising start successfully");
+                switch_to_idle_advertising();
             }
             break;
         case ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT:
@@ -1318,12 +1328,7 @@ static void gatts_profile_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_
             ESP_LOGI(GATTS_TABLE_TAG, "Active clients: %d/%d",
                      active_client_count(), MAX_PGP_CLIENTS);
             update_status_led();
-            if (active_client_count() == 0 && advertising && !advertising_fast &&
-                !advertising_start_pending) {
-                /* Switch back to fast advertising; the stop event restarts it. */
-                esp_err_t stop_err = esp_ble_gap_stop_advertising();
-                pgp_diag_log("ADV_SPEEDUP result=%s", esp_err_to_name(stop_err));
-            }
+            switch_to_idle_advertising();
             /* Disconnect does not stop an already running advertisement. */
             start_advertising_if_available("after disconnect");
             }
@@ -1721,22 +1726,27 @@ static void status_led_task(void *pvParameters)
 {
     uint8_t connected = 0;
     unsigned tick = 0;
+    TickType_t wait = 0;
     for (;;) {
         uint8_t latest;
-        if (xQueueReceive(status_led_queue, &latest, 0) == pdTRUE) {
+        if (xQueueReceive(status_led_queue, &latest, wait) == pdTRUE) {
             connected = latest;
             tick = 0;
         }
-        bool on = connected == 0;
-        if (connected > 0) {
+        bool on;
+        if (connected == 0) {
+            on = tick == 0;
+            tick = on ? 1 : 0;
+            wait = pdMS_TO_TICKS(on ? 100 : 2900);
+        } else {
             on = (tick < 2 * connected && tick % 2 == 0) ||
                  (tick >= 2 * connected + 2 && tick < 2 * connected + 8) ||
                  alert_led_on(status_alerts, tick);
+            tick = (tick + 1) % 30;
+            wait = pdMS_TO_TICKS(100);
         }
         gpio_set_level(STATUS_LED_GPIO, on ? STATUS_LED_ACTIVE_LEVEL :
                       !STATUS_LED_ACTIVE_LEVEL);
-        tick = (tick + 1) % 30;
-        vTaskDelay(pdMS_TO_TICKS(100));
     }
 }
 
@@ -2057,7 +2067,7 @@ void app_main()
         configASSERT(notification_queues[i] != NULL);
     }
     pgp_diag_init();
-    pgp_guard_init(&adv_params, &adv_params_connected);
+    pgp_guard_init(&adv_params_idle, &adv_params_connected);
     log_settings("Settings:");
     ESP_LOGI(TAG, "Type h and Enter on this serial port for commands");
     status_led_queue = xQueueCreate(1, sizeof(uint8_t));

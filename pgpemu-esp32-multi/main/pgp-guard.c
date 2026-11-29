@@ -277,7 +277,7 @@ static void guard_task(void *unused)
         }
         if (retry_advertising) {
             /* Does not touch authentication, slots, or existing connections. */
-            /* Same speed choice as the main code: fast only with no phone connected. */
+            /* Use the same idle and connected intervals as normal startup. */
             esp_err_t err = esp_ble_gap_start_advertising(clients_now ? &advertising_params_connected :
                                                           &advertising_params);
             pgp_diag_log("GUARD_ADV_RETRY result=%s", esp_err_to_name(err));

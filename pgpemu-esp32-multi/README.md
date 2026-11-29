@@ -104,7 +104,7 @@ idf.py -p COM3 flash monitor
 
 | 状態 | 青色LED |
 | --- | --- |
-| 接続0台・Advertising中 | 点灯 |
+| 接続0台（待機） | 約3秒に1回、100msだけ点灯 |
 | 接続1台 | 短く1回＋長く1回、繰り返し |
 | 接続2台 | 短く2回＋長く1回、繰り返し |
 | 接続3台 | 短く3回＋長く1回、繰り返し |
@@ -221,7 +221,7 @@ CコードのLED分類・認証遷移と診断デコーダーをホスト上で�
 | `a` | お知らせLEDを消す |
 | `q` / `w` | 全端末へ手動で押す / 離す（Enter不要） |
 
-スロット番号は接続順に空いている番号が割り当てられます。iPhoneはBluetoothアドレスが変わるため、端末ごとの設定は保存せず、接続中だけ有効にしています。接続中は Advertising を100〜200ms間隔に落とし、スマホへ30〜60msの接続間隔を要求して、3台分の電波の時間に余裕を作っています。`TX_HEALTH`には`skip`（設定や補充中で押さなかった要求数）を追加しました。
+スロット番号は接続順に空いている番号が割り当てられます。iPhoneはBluetoothアドレスが変わるため、端末ごとの設定は保存せず、接続中だけ有効にしています。未接続時は省電力待機としてAdvertisingを500〜625ms間隔にし、スマホから引き続き検出できます。接続中に空きがある場合はAdvertisingを100〜200ms間隔とし、スマホへ30〜60msの接続間隔を要求して、3台分の電波の時間に余裕を作っています。`TX_HEALTH`には`skip`（設定や補充中で押さなかった要求数）を追加しました。
 
 ### 謝辞・ライセンス
 
@@ -322,7 +322,7 @@ Only the **blue GPIO2 LED** is software-controlled; the board's red LED is a pow
 
 | State | Blue LED |
 | --- | --- |
-| 0 clients, advertising | Steady on |
+| 0 clients (standby) | A 100 ms flash about every 3 seconds |
 | 1 / 2 / 3 clients | 1 / 2 / 3 short flashes, then one long flash, repeating |
 
 The connection-count indicator has been observed on hardware. The blue LED indicates the number of connected clients.
@@ -423,7 +423,7 @@ Host tests exercise the production LED classifier, authentication transition con
 | `a` | Clear alert LED |
 | `q` / `w` | Manually press / release on all phones (no Enter) |
 
-Slots are assigned in connection order. Per-phone settings are not saved because iPhones change their Bluetooth address. While phones are connected, advertising slows to 100–200 ms and phones are asked for 30–60 ms connection intervals to leave radio time for three links. `TX_HEALTH` gains `skip` (requests not pressed because of settings or restocking).
+Slots are assigned in connection order. Per-phone settings are not saved because iPhones change their Bluetooth address. In standby, connectable advertising runs every 500–625 ms. With connected phones and spare slots, advertising runs every 100–200 ms, and phones are asked for 30–60 ms connection intervals to leave radio time for three links. `TX_HEALTH` gains `skip` (requests not pressed because of settings or restocking).
 
 ### Credits and license
 
