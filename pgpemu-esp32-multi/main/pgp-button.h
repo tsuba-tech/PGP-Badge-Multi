@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "pgp-led.h"
 
 /* At most one outstanding button press per client. Pure logic without
  * FreeRTOS: callers hold their own lock around every call. */
@@ -12,15 +13,15 @@ typedef struct {
     uint32_t sequence;
     int64_t not_before_us;   /* human-like delay: do not send earlier */
     int64_t expires_us;
+    pgp_led_event_t event;
     uint8_t len;
     uint8_t data[2];
 } pgp_button_request_t;
 
-/* Returns true when merged into a pending request of the same kind (press or
- * release): no second press is sent, its delay is kept and the deadline is
- * extended to the later of the two. Otherwise the new request replaces
- * whatever was pending. */
+/* Live requests with the same known LED event share the first delay. Other
+ * requests, including manual actions (PGP_LED_INVALID), replace pending work. */
 bool pgp_button_request(pgp_button_request_t *request, uint32_t generation,
+                        pgp_led_event_t event, int64_t now_us,
                         const uint8_t *data, uint8_t len,
                         int64_t not_before_us, int64_t expires_us);
 

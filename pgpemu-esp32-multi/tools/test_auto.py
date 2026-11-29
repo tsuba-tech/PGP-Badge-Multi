@@ -20,7 +20,8 @@ class Settings(ctypes.Structure):
 class Client(ctypes.Structure):
     _fields_ = [("catch_enabled", ctypes.c_bool), ("spin_enabled", ctypes.c_bool),
                 ("last_request", ctypes.c_int), ("restock_remaining", ctypes.c_uint8),
-                ("alerts", ctypes.c_uint8)]
+                ("alerts", ctypes.c_uint8), ("request_context_until_us", ctypes.c_int64),
+                ("restock_until_us", ctypes.c_int64)]
 
 
 class AutomationTests(unittest.TestCase):
@@ -40,7 +41,7 @@ class AutomationTests(unittest.TestCase):
         cls.native = ctypes.CDLL(str(library))
         cls.native.pgp_auto_reset.argtypes = [ctypes.POINTER(Client), ctypes.POINTER(Settings)]
         cls.native.pgp_auto_on_led.argtypes = [ctypes.POINTER(Client), ctypes.POINTER(Settings),
-                                               ctypes.c_int]
+                                               ctypes.c_int, ctypes.c_int64]
         cls.native.pgp_auto_on_led.restype = ctypes.c_bool
 
     def setUp(self):
@@ -48,9 +49,25 @@ class AutomationTests(unittest.TestCase):
         self.client = Client()
         self.native.pgp_auto_reset(ctypes.byref(self.client), ctypes.byref(self.settings))
 
-    def led(self, *events):
+    def led(self, *events, now=0):
         return [self.native.pgp_auto_on_led(ctypes.byref(self.client),
-                                            ctypes.byref(self.settings), e) for e in events]
+                                            ctypes.byref(self.settings), e, now) for e in events]
+
+    def test_ambiguous_red_requires_fresh_unused_context(self):
+        self.led(POKEMON, CAUGHT, BALLS_OR_RANGE)
+        self.assertEqual(self.client.alerts, 0)
+        self.led(POKEMON)
+        self.led(BALLS_OR_RANGE, now=5_000_000)
+        self.assertEqual(self.client.alerts, 0)
+        self.led(POKEMON, BALLS_OR_RANGE, now=6_000_000)
+        self.led(BALLS_OR_RANGE, now=7_000_000)
+        self.assertEqual(self.client.restock_until_us, 66_000_000)
+
+    def test_restock_times_out_without_spins(self):
+        self.led(POKEMON, BALLS_OR_RANGE)
+        self.assertEqual(self.led(POKEMON, now=59_999_999), [False])
+        self.assertEqual(self.led(POKEMON, now=60_000_000), [True])
+        self.assertEqual((self.client.restock_remaining, self.client.alerts), (0, 0))
 
     def test_defaults_press_for_pokemon_and_stops(self):
         self.assertEqual(self.led(POKEMON, NEW_POKEMON, POKESTOP, UNKNOWN),

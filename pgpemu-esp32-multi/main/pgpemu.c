@@ -161,7 +161,7 @@ static pgp_auto_client_t auto_clients[MAX_PGP_CLIENTS];
 static volatile uint8_t status_alerts;
 static int active_client_count(void);
 static bool queue_notification(int slot, bool certificate, const uint8_t *data, size_t len);
-static void request_button(int slot, const uint8_t *data, size_t len,
+static void request_button(int slot, pgp_led_event_t event, const uint8_t *data, size_t len,
                            uint32_t delay_ms, uint32_t window_ms);
 static void rearm_button_after_failure(int slot, uint32_t generation);
 static void reset_button_slot(int slot);
@@ -963,7 +963,7 @@ void handle_led_notify_from_app(uint16_t conn_id, const uint8_t *buffer, size_t 
     pgp_auto_client_t *automation = &auto_clients[slot];
     uint8_t alerts_before = automation->alerts;
     uint8_t restock_before = automation->restock_remaining;
-    bool press = pgp_auto_on_led(automation, &auto_settings, event);
+    bool press = pgp_auto_on_led(automation, &auto_settings, event, esp_timer_get_time());
     uint8_t alerts_after = automation->alerts;
     uint8_t restock_after = automation->restock_remaining;
     portEXIT_CRITICAL(&auto_lock);
@@ -991,7 +991,7 @@ void handle_led_notify_from_app(uint16_t conn_id, const uint8_t *buffer, size_t 
         if (delay_ms + 500 > window_ms) {
             delay_ms = window_ms / 2;
         }
-        request_button(slot, button, sizeof(button), delay_ms, window_ms);
+        request_button(slot, event, button, sizeof(button), delay_ms, window_ms);
     } else if (pgp_led_needs_button(event)) {
         portENTER_CRITICAL(&notification_lock);
         if (client_counters[slot].generation == client->generation) ++client_counters[slot].skipped;
@@ -1472,7 +1472,7 @@ static void reset_button_slot(int slot)
 
 /* Button presses bypass the FIFO: one outstanding press per client, merged
  * with duplicates, retried under congestion until its LED pattern ends. */
-static void request_button(int slot, const uint8_t *data, size_t len,
+static void request_button(int slot, pgp_led_event_t event, const uint8_t *data, size_t len,
                            uint32_t delay_ms, uint32_t window_ms)
 {
     notification_client_t target = notification_snapshot(slot);
@@ -1485,6 +1485,7 @@ static void request_button(int slot, const uint8_t *data, size_t len,
     int64_t expires_us = now + (int64_t)window_ms * 1000;
     portENTER_CRITICAL(&notification_lock);
     bool merged = pgp_button_request(&button_requests[slot], target.generation,
+                                     event, now,
                                      data, (uint8_t)len, now + (int64_t)delay_ms * 1000,
                                      expires_us);
     client_counters_t *counts = &client_counters[slot];
@@ -1506,7 +1507,8 @@ static void rearm_button_after_failure(int slot, uint32_t generation)
     if (sent->pending && sent->generation == generation && now < sent->expires_us &&
         !button_requests[slot].pending) {
         /* The original delay already passed: press again right away. */
-        pgp_button_request(&button_requests[slot], generation, sent->data, sent->len,
+        pgp_button_request(&button_requests[slot], generation, sent->event, now,
+                           sent->data, sent->len,
                            now, sent->expires_us);
         sent->pending = false;
         if (client_counters[slot].generation == generation) {
@@ -1523,7 +1525,7 @@ static void broadcast_button(const uint8_t *data, size_t len)
 {
     for (int i = 0; i < MAX_PGP_CLIENTS; i++) {
         if (notification_snapshot(i).used) {
-            request_button(i, data, len, 0, PGP_LED_PRESS_MIN_MS);
+            request_button(i, PGP_LED_INVALID, data, len, 0, PGP_LED_PRESS_MIN_MS);
         }
     }
 }

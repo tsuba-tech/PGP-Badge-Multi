@@ -8,8 +8,10 @@
 /* Automation policy: which LED requests get a button press. Pure logic without
  * FreeRTOS; callers hold their own lock around every call. */
 
-#define PGP_AUTO_RESTOCK_DEFAULT 10
+#define PGP_AUTO_RESTOCK_DEFAULT 0
 #define PGP_AUTO_RESTOCK_MAX 99
+#define PGP_AUTO_RESTOCK_TIMEOUT_US INT64_C(60000000)
+#define PGP_AUTO_REQUEST_CONTEXT_US INT64_C(5000000)
 
 /* Status shown on the GPIO2 LED; cleared by the matching success or disconnect. */
 enum {
@@ -38,11 +40,12 @@ typedef struct {
 typedef struct {
     bool catch_enabled;
     bool spin_enabled;
-    /* Last request the app showed: tells "out of balls" from "Pokéstop out of
-     * range", which share the blinking-red pattern. */
+    /* Recent request used as a hint for the ambiguous blinking-red pattern. */
     pgp_led_event_t last_request;
     uint8_t restock_remaining;
     uint8_t alerts;
+    int64_t request_context_until_us;
+    int64_t restock_until_us;
 } pgp_auto_client_t;
 
 /* A new connection starts from the saved defaults. */
@@ -51,6 +54,6 @@ void pgp_auto_reset(pgp_auto_client_t *client, const pgp_auto_settings_t *settin
 /* Updates the client's state for one LED pattern and returns true when the
  * button should be pressed. */
 bool pgp_auto_on_led(pgp_auto_client_t *client, const pgp_auto_settings_t *settings,
-                     pgp_led_event_t event);
+                    pgp_led_event_t event, int64_t now_us);
 
 #endif

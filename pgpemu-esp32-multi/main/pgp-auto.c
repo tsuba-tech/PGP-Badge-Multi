@@ -16,19 +16,28 @@ static bool is_pokemon(pgp_led_event_t event)
 }
 
 bool pgp_auto_on_led(pgp_auto_client_t *client, const pgp_auto_settings_t *settings,
-                     pgp_led_event_t event)
+                    pgp_led_event_t event, int64_t now_us)
 {
+    bool recently_requested_pokemon = is_pokemon(client->last_request) &&
+        now_us < client->request_context_until_us;
+    client->last_request = PGP_LED_INVALID;
+
+    if (client->restock_remaining && (!client->spin_enabled || !settings->restock_spins ||
+                                     now_us >= client->restock_until_us)) {
+        client->restock_remaining = 0;
+        client->alerts &= ~PGP_ALERT_NO_BALLS;
+    }
+
     switch (event) {
     case PGP_LED_POKEMON:
     case PGP_LED_NEW_POKEMON:
-        client->last_request = event;
-        if (client->restock_remaining && !client->spin_enabled) {
-            /* Restocking can never finish without spinning: resume catching. */
-            client->restock_remaining = 0;
+        if (client->catch_enabled && client->restock_remaining == 0) {
+            client->last_request = event;
+            client->request_context_until_us = now_us + PGP_AUTO_REQUEST_CONTEXT_US;
+            return true;
         }
-        return client->catch_enabled && client->restock_remaining == 0;
+        return false;
     case PGP_LED_POKESTOP:
-        client->last_request = event;
         return client->spin_enabled;
     case PGP_LED_UNKNOWN:
         /* Legacy fallback: never silently drop a new kind of request. */
@@ -57,10 +66,11 @@ bool pgp_auto_on_led(pgp_auto_client_t *client, const pgp_auto_settings_t *setti
         }
         return false;
     case PGP_LED_BALLS_OR_RANGE:
-        if (is_pokemon(client->last_request)) {
+        if (recently_requested_pokemon && client->catch_enabled) {
             client->alerts |= PGP_ALERT_NO_BALLS;
             if (settings->restock_spins && client->spin_enabled) {
                 client->restock_remaining = settings->restock_spins;
+                client->restock_until_us = now_us + PGP_AUTO_RESTOCK_TIMEOUT_US;
             }
         }
         /* After a Pokéstop request the same pattern means "out of range". */

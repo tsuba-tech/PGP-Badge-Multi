@@ -11,12 +11,13 @@ import unittest
 class Request(ctypes.Structure):
     _fields_ = [("pending", ctypes.c_bool), ("generation", ctypes.c_uint32),
                 ("sequence", ctypes.c_uint32), ("not_before_us", ctypes.c_int64),
-                ("expires_us", ctypes.c_int64),
+                ("expires_us", ctypes.c_int64), ("event", ctypes.c_int),
                 ("len", ctypes.c_uint8), ("data", ctypes.c_uint8 * 2)]
 
 
 PRESS = (ctypes.c_uint8 * 2)(0x03, 0xFF)
 RELEASE = (ctypes.c_uint8 * 2)(0x00, 0x00)
+POKEMON, POKESTOP = 3, 5
 
 
 class ButtonRequestTests(unittest.TestCase):
@@ -34,6 +35,7 @@ class ButtonRequestTests(unittest.TestCase):
                         "-fPIC", "-shared", str(source), "-o", str(library)], check=True)
         cls.native = ctypes.CDLL(str(library))
         cls.native.pgp_button_request.argtypes = [ctypes.POINTER(Request), ctypes.c_uint32,
+                                                  ctypes.c_int, ctypes.c_int64,
                                                   ctypes.c_void_p, ctypes.c_uint8,
                                                   ctypes.c_int64, ctypes.c_int64]
         cls.native.pgp_button_request.restype = ctypes.c_bool
@@ -41,9 +43,23 @@ class ButtonRequestTests(unittest.TestCase):
         cls.native.pgp_button_random_press.argtypes = [ctypes.c_uint32, ctypes.c_uint32,
                                                        ctypes.c_uint8 * 2]
 
-    def request(self, state, generation, data, expires, not_before=0):
-        return self.native.pgp_button_request(ctypes.byref(state), generation, data, 2,
+    def request(self, state, generation, data, expires, not_before=0, event=POKEMON, now=0):
+        return self.native.pgp_button_request(ctypes.byref(state), generation, event, now, data, 2,
                                               not_before, expires)
+
+    def test_pokestop_replaces_pokemon_with_its_own_delay(self):
+        state = Request()
+        self.request(state, 1, PRESS, 2000, not_before=500)
+        sequence = state.sequence
+        self.assertFalse(self.request(state, 1, PRESS, 4000, not_before=900, event=POKESTOP))
+        self.assertEqual((state.event, state.not_before_us, state.expires_us), (POKESTOP, 900, 4000))
+        self.assertNotEqual(state.sequence, sequence)
+
+    def test_expired_request_does_not_keep_old_delay(self):
+        state = Request()
+        self.request(state, 1, PRESS, 1000, not_before=500)
+        self.assertFalse(self.request(state, 1, PRESS, 3000, not_before=1500, now=1000))
+        self.assertEqual(state.not_before_us, 1500)
 
     def test_duplicate_press_merges_and_extends_deadline(self):
         state = Request()
@@ -66,7 +82,7 @@ class ButtonRequestTests(unittest.TestCase):
         state = Request()
         self.request(state, 1, PRESS, 1000)
         in_flight = state.sequence
-        self.assertFalse(self.request(state, 1, RELEASE, 1000))
+        self.assertFalse(self.request(state, 1, RELEASE, 1000, event=0))
         self.native.pgp_button_complete(ctypes.byref(state), in_flight)
         self.assertTrue(state.pending)
         self.assertEqual(bytes(state.data), b"\0\0")

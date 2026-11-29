@@ -203,7 +203,7 @@ CコードのLED分類・認証遷移と診断デコーダーをホスト上で�
 
 **押し方（遅延）**：他のオープンソース実装（spezifisch/pgpemu系、ESP32-PoGoPP-Emuなど）にならい、即押しをやめました。既定は**高速**で、要求から0.3〜0.8秒後にランダムに押し、押す長さも250〜500msでランダムにします。`m`で「高速 → 通常（1.0〜2.5秒）→ 即時（元の動作）」と切り替えられます。これは人の操作に近づけるための工夫で、利用規約違反の検出を避けられる保証はありません。
 
-**ボール切れ時の補充**：ポケモンへの押下のあとに赤点滅（ボール切れ）が来たら、ポケストップを既定で10回回すまで捕獲の押下を止めます。同じ赤点滅でもポケストップのあとなら「圏外」と判断し、何もしません。補充中にバッグ満杯になったら、待ち続けないよう補充をやめて捕獲に戻ります。回収をOFFにしている場合は補充モードに入りません。
+**ボール補充（既定OFF）**：`n10`などで有効にすると、捕獲要求の直後5秒以内に赤点滅が来た場合にボール切れを推定し、指定回数の回収を待ちます。赤点滅は圏外とも共通です。60秒経過後の次の捕獲要求で再試行し、バッグ満杯や回収OFFでも待ちを解除します。
 
 **お知らせLED（GPIO2）**：接続台数の表示（3秒周期）の後半で、問題があれば点滅します。ボックス満杯は速い点滅（0.1秒）、ボール切れは中くらい（0.2秒）、バッグ満杯はゆっくり（0.3秒）です。捕獲・回収に成功するか切断すると消えます。
 
@@ -395,7 +395,7 @@ Host tests exercise the production LED classifier, authentication transition con
 
 - **Disconnecting is now a last resort**, because phones often do not reconnect by themselves. Button failures and expiries are counted as `miss` and never disconnect. A certificate notification reported as failed is resent up to three times (`CERT_RESEND`) before the peer is recovered.
 - **Press deadline follows the LED pattern length**: the sum of each pattern's duration byte (50-ms units, as in spezifisch/pgpemu), clamped to 2–10 s. Presses keep retrying under congestion until then.
-- **No double presses**: a duplicate request while a press is still pending merges into it and only extends its deadline (`dup`).
+- **No double presses**: a matching known LED request merges into a live pending press and can extend its deadline. A different request replaces it with its own timing (`dup`).
 - **A press the stack later reports as unsent is pressed again** while its LED pattern is still showing (`rearm`).
 - Authentication notifications are sent before button presses.
 
@@ -405,7 +405,7 @@ Host tests exercise the production LED classifier, authentication transition con
 
 **Press timing**: like other open-source catchers (spezifisch/pgpemu forks, ESP32-PoGoPP-Emu), presses are no longer instant. The default **fast** mode presses 0.3–0.8 s after the request with a random 250–500 ms hold. `m` cycles fast → normal (1.0–2.5 s) → instant (original behavior). This only resembles human timing; it is no guarantee against terms-of-service enforcement.
 
-**Restocking when out of balls**: blinking red after a Pokémon request means no balls, so catching pauses until 10 Pokéstops (default) have been spun. The same pattern after a Pokéstop request means out of range and is ignored. A full bag ends restocking instead of waiting forever. With spinning off, restocking never starts.
+**Ball restocking (off by default)**: opt in with `n10` or another count. A blinking-red pattern within five seconds of a catch request suggests low balls, though it can also mean out of range. Catching retries on the next request after 60 seconds. A full bag or disabling spinning also ends the pause.
 
 **Alert LED (GPIO2)**: the second half of the 3-s connection-count cycle blinks when a phone reports a problem: box full fast (0.1 s), no balls medium (0.2 s), bag full slow (0.3 s). A successful catch/spin or a disconnect clears it.
 
